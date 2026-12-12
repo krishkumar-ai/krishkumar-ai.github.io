@@ -121,8 +121,8 @@ function poses(size: string): { hero: HeadPose; left: HeadPose; right: HeadPose 
   if (size === "s")
     return {
       hero: { x: 0, y: -0.28, z: 6.2, yaw: 0, far: 1 },
-      left: { x: 0.08, y: 0.42, z: 6.1, yaw: 0.28, far: 0.55 },
-      right: { x: -0.08, y: 0.42, z: 6.1, yaw: -0.28, far: 0.55 },
+      left: { x: -0.30, y: 0.40, z: 6.0, yaw: 0.36, far: 0.50 },
+      right: { x: 0.30, y: 0.40, z: 6.0, yaw: -0.36, far: 0.50 },
     }
   return {
     hero: { x: 0, y: -0.26, z: 5.0, yaw: 0, far: 1 },
@@ -734,13 +734,17 @@ export default function Portfolio({
       uS = uS < 0 || reduce ? u : uS + (u - uS) * (1 - Math.exp(-dt * 14))
       const s = scene(uS)
       const P = poses(sz)
+      const half = Math.tan((camera.fov * Math.PI) / 360) * (W / H)
       if (sz !== "s") {
         // balanced upper-chest + full-head framing in its half of the screen
-        const half = Math.tan((camera.fov * Math.PI) / 360) * (W / H)
         P.left.z = P.right.z = 4.4
         P.left.y = P.right.y = -0.20
         P.left.x = -0.5 * half * (P.left.z - 0.3)
         P.right.x = 0.5 * half * (P.right.z - 0.3)
+      } else {
+        // exact same left -> right glide choreography on mobile, proportioned to portrait screen width
+        P.left.x = -0.46 * half * (P.left.z - 0.3)
+        P.right.x = 0.46 * half * (P.right.z - 0.3)
       }
 
       // the opening: the loader lifts (go), then the head rises from below the frame
