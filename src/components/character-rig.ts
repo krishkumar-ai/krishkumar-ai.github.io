@@ -162,18 +162,23 @@ export function createRiggedCharacterController(renderer: THREE.WebGLRenderer | 
   let disposed = false
   let eyeFocusY = 0.42
 
-  // Setup fast PBR environment + cinematic purple/blue rim lighting (no heavy per-frame shadow-map pass)
+  // Setup fast PBR environment + cinematic purple/blue rim lighting (wrapped in try/catch for mobile WebGL safety)
   if (renderer) {
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.06
     renderer.shadowMap.enabled = false
 
-    const pmrem = new THREE.PMREMGenerator(renderer)
-    const roomEnv = new RoomEnvironment()
-    envRT = pmrem.fromScene(roomEnv, 0.04)
-    scene.environment = envRT.texture
-    roomEnv.dispose()
-    pmrem.dispose()
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer)
+      const roomEnv = new RoomEnvironment()
+      envRT = pmrem.fromScene(roomEnv, 0.04)
+      scene.environment = envRT.texture
+      roomEnv.dispose()
+      pmrem.dispose()
+    } catch {
+      // Fallback gracefully to Hemisphere + Directional lights on restricted mobile GPUs
+      envRT = null
+    }
   }
 
   const hemiLight = new THREE.HemisphereLight(0xf2ecff, 0x2a1f32, 0.9)

@@ -436,17 +436,28 @@ export default function Portfolio({
 
     // ---- layout ------------------------------------------------------------------------------------------
     let headDirty = true
+    let lastW = 0
+    let lastH = 0
     const resize = () => {
-      const r = stage.getBoundingClientRect()
-      W = Math.max(1, r.width)
-      H = Math.max(1, r.height)
-      sz = W < 700 && H > W * 0.9 ? "s" : W < 1100 ? "m" : "l"
+      const nextW = Math.max(1, stage.clientWidth || window.innerWidth)
+      const nextSz = nextW < 768 ? "s" : nextW < 1100 ? "m" : "l"
+      const rawH = nextSz === "s" ? Math.max(1, window.innerHeight) : Math.max(1, stage.getBoundingClientRect().height)
+      // On mobile, ignore small height-only jitter from the browser address bar collapsing/expanding during scroll
+      if (nextSz === "s" && lastW === nextW && Math.abs(rawH - lastH) < 130 && lastH > 0) {
+        measure()
+        return
+      }
+      W = nextW
+      H = rawH
+      lastW = W
+      lastH = H
+      sz = nextSz
       k = Math.max(0.6, Math.min(1.15, Math.min(W / 1440, H / 900)))
       root.style.setProperty("--pb-k", k.toFixed(3))
       root.dataset.size = sz
-      if (H < 560) root.dataset.short = ""
+      if (H < 560 && sz !== "s") root.dataset.short = ""
       else delete root.dataset.short
-      const dpr = Math.min(1.25, window.devicePixelRatio || 1)
+      const dpr = sz === "s" ? 1 : Math.min(1.25, window.devicePixelRatio || 1)
       renderer?.setPixelRatio(dpr)
       renderer?.setSize(W, H, false)
       camera.aspect = W / H
@@ -456,6 +467,19 @@ export default function Portfolio({
       hcan.height = Math.round(H * headDpr)
       headDirty = true
       buildLines()
+      if (sz === "s") {
+        // Mobile uses native vertical scrolling for all panes: reset any desktop inline transforms/visibility
+        panes.forEach((p) => {
+          p.vis = true
+          p.el.style.visibility = ""
+          p.el.style.opacity = ""
+          delete p.el.dataset.hidden
+          p.inner.style.transform = ""
+        })
+        hero.style.visibility = "visible"
+        hero.style.opacity = "1"
+        hero.style.transform = ""
+      }
       measure()
     }
 
@@ -719,8 +743,8 @@ export default function Portfolio({
       const sy = wheelActive ? smoothY : window.scrollY
       const trTop = trackTop - sy
       const footTop = footerTop - sy
-      const u = Math.max(0, Math.min(TRACK - 1, -trTop / H))
-      uS = uS < 0 || reduce ? u : uS + (u - uS) * (1 - Math.exp(-dt * 14))
+      const u = narrow ? 0 : Math.max(0, Math.min(TRACK - 1, -trTop / H))
+      uS = narrow || uS < 0 || reduce ? u : uS + (u - uS) * (1 - Math.exp(-dt * 14))
       const s = scene(uS)
       const P = poses(sz)
       if (sz !== "s") {
@@ -747,81 +771,99 @@ export default function Portfolio({
       progS += (Math.min(1, sy / maxScroll) - progS) * (1 - Math.exp(-dt * 12))
       prog.style.transform = "scaleX(" + progS.toFixed(4) + ")"
 
-      // hero copy
-      const heroVis = s.heroOut < 0.995
-      hero.style.visibility = heroVis ? "visible" : "hidden"
-      if (heroVis) {
-        hero.style.opacity = (1 - s.heroOut).toFixed(3)
-        hero.style.transform = "translate3d(0," + (-s.heroOut * 26).toFixed(1) + "px,0)"
-      }
+      // On mobile (narrow), sections flow natively below the 100svh 3D hero — skip desktop pane transforms
+      if (!narrow) {
+        // hero copy
+        const heroVis = s.heroOut < 0.995
+        hero.style.visibility = heroVis ? "visible" : "hidden"
+        if (heroVis) {
+          hero.style.opacity = (1 - s.heroOut).toFixed(3)
+          hero.style.transform = "translate3d(0," + (-s.heroOut * 26).toFixed(1) + "px,0)"
+        }
 
-      // text panes (skip style writes for already-hidden panes)
-      for (let i = 0; i < panes.length; i++) {
-        const p = panes[i]
-        const t = s.panes[i]
-        const show = t > 0 && (p.rest || t < 1)
-        if (show) {
-          if (!p.vis) {
-            p.vis = true
-            p.el.style.visibility = "visible"
-            delete p.el.dataset.hidden
+        // text panes (skip style writes for already-hidden panes)
+        for (let i = 0; i < panes.length; i++) {
+          const p = panes[i]
+          const t = s.panes[i]
+          const show = t > 0 && (p.rest || t < 1)
+          if (show) {
+            if (!p.vis) {
+              p.vis = true
+              p.el.style.visibility = "visible"
+              delete p.el.dataset.hidden
+            }
+            p.inner.style.transform = "translate3d(0," + paneY(t, p.h, p.ch, p.rest).toFixed(2) + "px,0)"
+            p.el.style.opacity = Math.min(1, t * 7, p.rest ? 1 : (1 - t) * 7).toFixed(3)
+          } else if (p.vis) {
+            p.vis = false
+            p.el.style.visibility = "hidden"
+            p.el.style.opacity = "0"
+            p.el.dataset.hidden = ""
           }
-          p.inner.style.transform = "translate3d(0," + paneY(t, p.h, p.ch, p.rest).toFixed(2) + "px,0)"
-          p.el.style.opacity = Math.min(1, t * 7, p.rest ? 1 : (1 - t) * 7).toFixed(3)
-        } else if (p.vis) {
-          p.vis = false
-          p.el.style.visibility = "hidden"
-          p.el.style.opacity = "0"
-          p.el.dataset.hidden = ""
         }
       }
 
-      // pointer + rigged 3D GLTF character
-      const time = now / 1000
-      ptr.energy *= Math.exp(-dt * 2.2)
-      const tx = ptr.inside ? (ptr.x / W) * 2 - 1 : 0
-      const ty = ptr.inside ? -((ptr.y / H) * 2 - 1) : 0
+      // On mobile, pause 3D WebGL updates once scrolled past the hero for 120fps native scrolling & battery life
+      const heroInView = !narrow || sy < H * 1.1
+      if (heroInView) {
+        // pointer + rigged 3D GLTF character
+        const time = now / 1000
+        ptr.energy *= Math.exp(-dt * 2.2)
+        const tx = ptr.inside ? (ptr.x / W) * 2 - 1 : 0
+        const ty = ptr.inside ? -((ptr.y / H) * 2 - 1) : 0
 
-      const ly = ptr.inside ? Math.max(-1, Math.min(1, (ptr.x / W) * 2 - 1)) : 0
-      const lp = ptr.inside ? Math.max(-1, Math.min(1, (ptr.y / H) * 2 - 1)) : 0
-      const headEase = reduce ? 1 : 1 - Math.exp(-dt * 5.2)
-      look.yaw += (ly * 0.44 - look.yaw) * headEase
-      look.pitch += (lp * 0.20 - look.pitch) * headEase
+        const ly = ptr.inside ? Math.max(-1, Math.min(1, (ptr.x / W) * 2 - 1)) : 0
+        const lp = ptr.inside ? Math.max(-1, Math.min(1, (ptr.y / H) * 2 - 1)) : 0
+        const headEase = reduce ? 1 : 1 - Math.exp(-dt * 5.2)
+        look.yaw += (ly * 0.44 - look.yaw) * headEase
+        look.pitch += (lp * 0.20 - look.pitch) * headEase
 
-      const A = mix(P.hero, P.left, s.dolly)
-      const burstT = reduce ? (s.burst > 0.5 ? 1 : 0) : easeIO(s.burst)
-      const curPose = mix(A, P.right, burstT)
-      const arcZ = Math.sin(Math.PI * burstT) * 0.55
-      const z = curPose.z + arcZ
-      camera.position.set(0, 0, z)
+        const A = mix(P.hero, P.left, s.dolly)
+        const burstT = reduce ? (s.burst > 0.5 ? 1 : 0) : easeIO(s.burst)
+        const curPose = mix(A, P.right, burstT)
+        const arcZ = Math.sin(Math.PI * burstT) * 0.55
+        const z = curPose.z + arcZ
+        camera.position.set(0, 0, z)
 
-      rig.update({
-        dt,
-        time,
-        reduce,
-        ptrInside: ptr.inside,
-        ndcX: tx,
-        ndcY: ty,
-        camera,
-        poseX: curPose.x,
-        poseY: curPose.y,
-        poseYaw: curPose.yaw,
-        poseFar: curPose.far,
-        rise,
-        tilt,
-      })
+        rig.update({
+          dt,
+          time,
+          reduce,
+          ptrInside: ptr.inside,
+          ndcX: tx,
+          ndcY: ty,
+          camera,
+          poseX: curPose.x,
+          poseY: curPose.y,
+          poseYaw: curPose.yaw,
+          poseFar: curPose.far,
+          rise,
+          tilt,
+        })
 
-      // Project the 3D hero model's exact screen width & eye-to-neck midline so KRISH / KUMAR stay locked symmetrically around it
-      const heroFocal = H / (2 * Math.tan((camera.fov * Math.PI) / 360))
-      const modelGapPx = (0.62 * heroFocal) / Math.max(1, P.hero.z)
-      const modelMidWorldY = P.hero.y + 0.25 + rig.eyeFocusY - 0.14
-      const modelMidY = H * 0.5 - (modelMidWorldY * heroFocal) / Math.max(1, P.hero.z)
-      drawHeadline((1 - s.heroOut) * (goAt ? 1 : 0), reduce ? 1 : clamp01((it - 0.35) / 0.45), modelGapPx, modelMidY)
+        // Project the 3D hero model's exact screen width & eye-to-neck midline so KRISH / KUMAR stay locked symmetrically around it
+        const heroFocal = H / (2 * Math.tan((camera.fov * Math.PI) / 360))
+        const modelGapPx = (0.62 * heroFocal) / Math.max(1, P.hero.z)
+        const modelMidWorldY = P.hero.y + 0.25 + rig.eyeFocusY - 0.14
+        const modelMidY = H * 0.5 - (modelMidWorldY * heroFocal) / Math.max(1, P.hero.z)
+        drawHeadline((1 - s.heroOut) * (goAt ? 1 : 0), reduce ? 1 : clamp01((it - 0.35) / 0.45), modelGapPx, modelMidY)
 
-      if (renderer && loaded) {
-        renderer.render(rig.scene, camera)
+        if (renderer && loaded) {
+          renderer.render(rig.scene, camera)
+        }
       }
-      const sec = footTop < H * 0.6 ? "contact" : uS < 0.9 ? "" : uS < 2.8 ? "about" : uS < 4.6 ? "what" : uS < 6.35 ? "career" : "education"
+      let sec = footTop < H * 0.6 ? "contact" : uS < 0.9 ? "" : uS < 2.8 ? "about" : uS < 4.6 ? "what" : uS < 6.35 ? "career" : "education"
+      if (narrow) {
+        if (footTop < H * 0.65) sec = "contact"
+        else if (sy < H * 0.55) sec = ""
+        else {
+          sec = "about"
+          for (let i = 0; i < panes.length; i++) {
+            const top = panes[i].el.offsetTop - sy
+            if (top <= H * 0.45) sec = PANES[i].id
+          }
+        }
+      }
       if (root.dataset.sec !== sec) {
         root.dataset.sec = sec
         root.querySelectorAll<HTMLElement>("a[data-sec]").forEach((a) => {
@@ -889,14 +931,22 @@ export default function Portfolio({
 
   const goto = (id: string) => (e: React.MouseEvent) => {
     e.preventDefault()
+    if (id === "top") {
+      window.scrollTo({ top: 0, behavior: "smooth" })
+      return
+    }
     if (id === "contact") {
       footerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+      return
+    }
+    if (rootRef.current?.dataset.size === "s") {
+      document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" })
       return
     }
     const t = trackRef.current
     if (!t) return
     const top = t.getBoundingClientRect().top + window.scrollY
-    const u = id === "top" ? 0 : ANCHORS[id as keyof typeof ANCHORS]
+    const u = ANCHORS[id as keyof typeof ANCHORS]
     window.scrollTo({ top: top + (u * t.clientHeight) / TRACK, behavior: "smooth" })
   }
 
@@ -1324,7 +1374,13 @@ position:relative;width:100%;background:var(--pb-ink);color:var(--pb-text);font-
 .pb-tl>.pb-box{position:relative}
 .pb-tl>.pb-box::before{content:'';position:absolute;left:calc(-24px * var(--pb-k));top:calc(24px * var(--pb-k));width:11px;height:11px;border-radius:50%;background:#4a4952;box-shadow:0 0 0 4px var(--pb-ink)}
 .pb-tl>.pb-cur::before{background:var(--pb-lime)}
-.pb-root[data-size=s] .pb-pane{top:53%;left:16px;right:16px;background:var(--pb-ink)}
+.pb-root[data-size=s] .pb-track{height:auto !important}
+.pb-root[data-size=s] .pb-stage{position:relative;height:auto !important;padding-top:100svh;overflow:visible}
+.pb-root[data-size=s] .pb-ink,.pb-root[data-size=s] .pb-headline,.pb-root[data-size=s] .pb-gl,.pb-root[data-size=s] .pb-herowrap{height:100svh;bottom:auto}
+.pb-root[data-size=s] .pb-nav{position:fixed;top:max(14px,env(safe-area-inset-top));z-index:40}
+.pb-root[data-size=s] .pb-pane{position:relative;top:auto;bottom:auto;left:auto;right:auto;width:100%;max-width:560px;margin:0 auto;padding:44px 18px 24px;background:var(--pb-ink);overflow:visible;visibility:visible !important;opacity:1 !important;scroll-margin-top:76px;border-top:1px solid var(--pb-line)}
+.pb-root[data-size=s] .pb-flow{position:relative;transform:none !important;padding:0;gap:18px}
+.pb-root[data-size=s] .pb-char-state{top:50svh}
 .pb-root[data-short] .pb-pane{bottom:56px}
 .pb-root[data-size=m] .pb-right{left:52%}
 .pb-root[data-size=m] .pb-left{right:52%}
