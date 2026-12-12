@@ -731,8 +731,6 @@ export function createRiggedCharacterController(renderer: THREE.WebGLRenderer | 
       clickWeight * (hasHeadRig ? 0.04 : 0.07),
       "YXZ",
     )
-    rootGroup.updateMatrixWorld(true)
-
     // Hierarchical bone articulation: spine -> neck -> head -> secondary shoulders
     const applyBone = (b: THREE.Object3D | null, rx: number, ry: number, rz = 0) => {
       if (!b) return
@@ -756,7 +754,7 @@ export function createRiggedCharacterController(renderer: THREE.WebGLRenderer | 
       const tRay = (planeZ - camera.position.z) / (tmp.ray.z || -1)
       tmp.tgt.copy(camera.position).addScaledVector(tmp.ray, Math.max(0.5, tRay))
       const refObj = bones.head || rootGroup
-      refObj.updateMatrixWorld(true)
+      refObj.updateWorldMatrix(true, false)
       tmp.inv.copy(refObj.matrixWorld).invert()
       tmp.loc.copy(tmp.tgt).applyMatrix4(tmp.inv)
       const dz = Math.max(0.25, tmp.loc.z)

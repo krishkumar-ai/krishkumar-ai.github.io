@@ -492,6 +492,31 @@ export default function Portfolio({
     stage.addEventListener("touchstart", onTouch, { passive: true })
     stage.addEventListener("touchmove", onTouch, { passive: true })
 
+    // ---- silky inertia wheel scroll (Lenis-style smooth glide on desktop wheel; native touch/scrollbar intact) ---
+    let smoothY = window.scrollY
+    let targetY = window.scrollY
+    let wheelActive = false
+    const onWheel = (e: WheelEvent) => {
+      if (reduce || e.ctrlKey) return
+      e.preventDefault()
+      if (!wheelActive) {
+        smoothY = window.scrollY
+        targetY = window.scrollY
+        wheelActive = true
+      }
+      const mul = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? H : 1
+      targetY = Math.max(0, Math.min(maxScroll, targetY + e.deltaY * mul * 0.92))
+    }
+    const onNativeScroll = () => {
+      if (!wheelActive || Math.abs(window.scrollY - smoothY) > 48) {
+        wheelActive = false
+        smoothY = window.scrollY
+        targetY = window.scrollY
+      }
+    }
+    window.addEventListener("wheel", onWheel, { passive: false })
+    window.addEventListener("scroll", onNativeScroll, { passive: true })
+
     // ---- frame loop ----------------------------------------------------------------------------------
     let uS = -1
     let last = performance.now()
@@ -676,12 +701,26 @@ export default function Portfolio({
       if (!visible) return
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000))
       last = now
-      // Zero layout thrashing: compute track & footer offsets directly from cached offsets + window.scrollY
-      const sy = window.scrollY
+
+      // Advance smooth inertia wheel scroll inside rAF so page + 3D stage glide in lockstep
+      if (wheelActive) {
+        const diff = targetY - smoothY
+        if (Math.abs(diff) < 0.35) {
+          smoothY = targetY
+          window.scrollTo(0, smoothY)
+          wheelActive = false
+        } else {
+          smoothY += diff * (1 - Math.exp(-dt * 8.5))
+          window.scrollTo(0, smoothY)
+        }
+      }
+
+      // Zero layout thrashing: compute track & footer offsets directly from cached offsets + smoothY/scrollY
+      const sy = wheelActive ? smoothY : window.scrollY
       const trTop = trackTop - sy
       const footTop = footerTop - sy
       const u = Math.max(0, Math.min(TRACK - 1, -trTop / H))
-      uS = uS < 0 || reduce ? u : uS + (u - uS) * (1 - Math.exp(-dt * 11))
+      uS = uS < 0 || reduce ? u : uS + (u - uS) * (1 - Math.exp(-dt * 14))
       const s = scene(uS)
       const P = poses(sz)
       if (sz !== "s") {
@@ -727,7 +766,7 @@ export default function Portfolio({
             p.el.style.visibility = "visible"
             delete p.el.dataset.hidden
           }
-          p.inner.style.transform = "translate3d(0," + paneY(t, p.h, p.ch, p.rest).toFixed(1) + "px,0)"
+          p.inner.style.transform = "translate3d(0," + paneY(t, p.h, p.ch, p.rest).toFixed(2) + "px,0)"
           p.el.style.opacity = Math.min(1, t * 7, p.rest ? 1 : (1 - t) * 7).toFixed(3)
         } else if (p.vis) {
           p.vis = false
@@ -811,6 +850,8 @@ export default function Portfolio({
       ro.disconnect()
       ro2.disconnect()
       io.disconnect()
+      window.removeEventListener("wheel", onWheel)
+      window.removeEventListener("scroll", onNativeScroll)
       stage.removeEventListener("pointermove", onMove)
       stage.removeEventListener("pointerdown", onDown)
       stage.removeEventListener("pointerleave", onLeave)
@@ -1233,7 +1274,7 @@ position:relative;width:100%;background:var(--pb-ink);color:var(--pb-text);font-
 .pb-root[data-size=s] .pb-scroll{display:none}
 
 /* panes */
-.pb-pane{position:absolute;top:calc(90px * var(--pb-k));bottom:0;z-index:3;overflow:hidden;contain:layout style paint;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 calc(28px * var(--pb-k)),#000 calc(100% - 28px * var(--pb-k)),transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 calc(28px * var(--pb-k)),#000 calc(100% - 28px * var(--pb-k)),transparent 100%)}
+.pb-pane{position:absolute;top:calc(90px * var(--pb-k));bottom:0;z-index:3;overflow:hidden;contain:layout style paint}
 .pb-right{left:54%;right:calc(40px * var(--pb-k))}
 .pb-left{left:calc(40px * var(--pb-k));right:54%}
 .pb-flow{position:absolute;left:0;right:0;top:0;display:flex;flex-direction:column;gap:calc(18px * var(--pb-k));padding:calc(4px * var(--pb-k)) 0 calc(28px * var(--pb-k));will-change:transform}
@@ -1364,7 +1405,7 @@ position:relative;width:100%;background:var(--pb-ink);color:var(--pb-text);font-
 
 /* what i do: cards with a travelling light on the border */
 .pb-item{grid-template-columns:calc(58px * var(--pb-k)) 1fr;gap:calc(18px * var(--pb-k));padding:calc(20px * var(--pb-k));border-radius:calc(22px * var(--pb-k));background:rgba(22,22,27,.9);border:0;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
-.pb-item::before{content:'';position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--ang),rgba(255,255,255,.07) 0 55%,var(--a1) 78%,var(--a2) 92%,rgba(255,255,255,.07));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:pb-spin 6s linear infinite;pointer-events:none}
+.pb-item::before{content:'';position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:linear-gradient(135deg,rgba(255,255,255,.08),var(--a1) 45%,var(--a2) 80%,rgba(255,255,255,.08));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
 .pb-pane[data-hidden] .pb-item::before,.pb-pane[data-hidden] .pb-itile{animation-play-state:paused}
 .pb-itile{width:calc(58px * var(--pb-k));height:calc(58px * var(--pb-k));border-radius:calc(17px * var(--pb-k));background:linear-gradient(140deg,var(--a1),var(--a2));color:#0d0d10;box-shadow:0 10px 30px -8px color-mix(in srgb,var(--a1) 70%,transparent);animation:pb-bob 4.5s ease-in-out infinite}
 .pb-item h3{font-size:calc(21px * var(--pb-k));font-weight:600;letter-spacing:-.02em}
